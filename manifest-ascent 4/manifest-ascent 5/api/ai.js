@@ -9,6 +9,7 @@ const ALLOWED = [
 ];
 
 export default async function handler(req, res) {
+  if (req.method === "GET") return diag(res);
   if (req.method !== "POST") return send(res, 405, { ok: false, error: "method" });
   if (!hasAI()) return send(res, 503, { ok: false, error: "not_configured" });
   const prompt = typeof req.body?.prompt === "string" ? req.body.prompt : "";
@@ -17,7 +18,7 @@ export default async function handler(req, res) {
   if (await limited(req, "ai", 40)) return send(res, 429, { ok: false, error: "rate_limited" });
   try {
     const text = process.env.GEMINI_API_KEY ? await gemini(prompt) : await anthropic(prompt);
-    if (text == null) return send(res, 502, { ok: false, error: "upstream" });
+    if (text == null || typeof text === "object") return send(res, 502, { ok: false, error: "upstream", detail: text && text.err });
     const m = text.match(/\{[\s\S]*\}/);
     if (!m) return send(res, 502, { ok: false, error: "no_json" });
     return send(res, 200, { ok: true, result: JSON.parse(m[0]) });
@@ -59,7 +60,19 @@ async function gemini(prompt) {
     headers: { "x-goog-api-key": key, "content-type": "application/json" },
     body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { temperature: 0.1, maxOutputTokens: 800, responseMimeType: "application/json" } }),
   });
-  if (!r.ok) { if (r.status === 404) gModel = null; return null; }
+  if (!r.ok) { if (r.status === 404) gModel = null; let m = ""; try { m = (await r.json()).error?.message || ""; } catch {} return { err: `gemini_${r.status} (${model}): ${m.slice(0, 160)}` }; }
   const j = await r.json();
-  return (j.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("");
+  const t = (j.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || "").join("");
+  return t || { err: `gemini_empty (${model}): ${j.candidates?.[0]?.finishReason || j.promptFeedback?.blockReason || "no text"}` };
+}
+
+// GET /api/ai: a one-line self-test (shows which model is used and whether the key works; never shows the key)
+async function diag(res) {
+  if (!process.env.GEMINI_API_KEY && !process.env.ANTHROPIC_API_KEY) return send(res, 200, { ok: false, provider: null });
+  if (!process.env.GEMINI_API_KEY) return send(res, 200, { ok: true, provider: "anthropic" });
+  try {
+    const model = await pickModel(process.env.GEMINI_API_KEY);
+    const t = await gemini('Reply JSON only: {"ok":true}');
+    return send(res, 200, { ok: typeof t === "string", provider: "gemini", model, reply: typeof t === "string" ? t.slice(0, 80) : t.err });
+  } catch (e) { return send(res, 200, { ok: false, provider: "gemini", error: String(e && e.message || e).slice(0, 160) }); }
 }
