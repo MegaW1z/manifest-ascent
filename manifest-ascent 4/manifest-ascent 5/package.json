@@ -1,0 +1,6 @@
+{
+  "name": "manifest-ascent",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=18" }
+}

@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Manifest Ascent · Player stats</title>
+<style>
+body{margin:0;font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;background:#0e1a2e;color:#eef2f7}
+main{max-width:760px;margin:0 auto;padding:32px 20px}
+h1{font:700 26px/1.2 system-ui;margin:0 0 4px}p.sub{margin:0 0 24px;color:#9fb0c8}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:28px}
+.tile{background:#16253f;border:1px solid #24375a;border-radius:10px;padding:14px 16px}
+.tile b{display:block;font-size:30px;font-variant-numeric:tabular-nums;color:#ffd66b}.tile span{color:#9fb0c8;font-size:13px}
+h2{font-size:16px;margin:0 0 10px}
+.bars{display:flex;align-items:flex-end;gap:6px;height:160px;border-bottom:1px solid #24375a;padding-bottom:4px}
+.bar{flex:1;background:#5fa9cf;border-radius:3px 3px 0 0;position:relative;min-height:2px}
+.bar i{position:absolute;top:-18px;left:0;right:0;text-align:center;font-style:normal;font-size:11px;color:#cfdbe9}
+.lbl{display:flex;gap:6px;font-size:10px;color:#9fb0c8;margin-top:4px}.lbl span{flex:1;text-align:center}
+a{color:#7cc0dc}.err{color:#ff9a8a}
+</style></head><body><main>
+<h1>Manifest Ascent · Player stats</h1>
+<p class="sub">Counts finished climbs. Updates live. <a href="/">Back to the game</a></p>
+<div id="out">Loading…</div>
+</main>
+<script>
+fetch('/api/stats').then(r=>r.json()).then(d=>{
+  if(!d.ok){document.getElementById('out').innerHTML='<p class="err">Stats need the leaderboard database to be connected.</p>';return}
+  const t=(v,l)=>`<div class="tile"><b>${v.toLocaleString()}</b><span>${l}</span></div>`;
+  const today=d.days[d.days.length-1],mx=Math.max(1,...d.days.map(x=>x.climbs));
+  document.getElementById('out').innerHTML=
+   `<div class="tiles">${t(d.players,'different players, all time')}${t(d.climbs,'climbs finished, all time')}${t(today.players,'players today')}${t(today.climbs,'climbs today')}</div>
+    <div class="tiles">${t(d.byMode.daily,'Daily climbs')}${t(d.byMode.classic,'Classic climbs')}${t(d.byMode.endless,'Endless climbs')}</div>
+    <h2>Climbs per day · last 14 days</h2>
+    <div class="bars">${d.days.map(x=>`<div class="bar" style="height:${x.climbs/mx*100}%" title="${x.date}: ${x.climbs} climbs, ${x.players} players"><i>${x.climbs||''}</i></div>`).join('')}</div>
+    <div class="lbl">${d.days.map(x=>`<span>${x.date.slice(5)}</span>`).join('')}</div>`;
+}).catch(()=>{document.getElementById('out').innerHTML='<p class="err">Could not load stats.</p>'});
+</script>
+<script defer src="/_vercel/insights/script.js"></script>
+</body></html>
