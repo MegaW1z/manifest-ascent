@@ -46,30 +46,46 @@ async function anthropic(prompt) {
 
 // Gemini: pick a fast "Flash" text model from the account's model list (or GEMINI_MODEL), so a renamed model never breaks the judge.
 const G = "https://generativelanguage.googleapis.com/v1beta";
-let gModel = null;
+let gModel = null, gThink = null; // remembered per server instance, and in Redis across cold starts
 async function pickModel(key) {
   if (process.env.GEMINI_MODEL) return process.env.GEMINI_MODEL.replace(/^models\//, "");
   if (gModel) return gModel;
+  if (hasDB()) { try { const m = await redis("GET", "ma:ai:model"); if (m) return (gModel = m); } catch {} }
   const r = await fetch(`${G}/models?pageSize=200`, { headers: { "x-goog-api-key": key } });
   const j = r.ok ? await r.json() : {};
   const ok = (j.models || []).filter((m) => (m.supportedGenerationMethods || []).includes("generateContent") && /flash/i.test(m.name) && !/image|tts|audio|live|embed|vision/i.test(m.name));
   const score = (n) => (/lite/i.test(n) ? 0 : 1) + (/preview|exp/i.test(n) ? 2 : 0);
   ok.sort((a, b) => score(a.name) - score(b.name) || b.name.localeCompare(a.name));
   gModel = (ok[0]?.name || "models/gemini-flash-latest").replace(/^models\//, "");
+  if (hasDB()) { try { await redis("SET", "ma:ai:model", gModel, "EX", 60 * 60 * 24); } catch {} }
   return gModel;
 }
+// Thinking makes answers slow; ask for the least thinking the model accepts (newer and older models spell it differently).
+const THINK = [{ thinkingLevel: "minimal" }, { thinkingBudget: 0 }, null];
 async function gemini(prompt) {
   const key = process.env.GEMINI_API_KEY;
   const model = await pickModel(key);
-  const r = await fetch(`${G}/models/${encodeURIComponent(model)}:generateContent`, {
-    method: "POST",
-    headers: { "x-goog-api-key": key, "content-type": "application/json" },
-    body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { temperature: 0.1, maxOutputTokens: 800, responseMimeType: "application/json" } }),
-  });
-  if (!r.ok) { if (r.status === 404) gModel = null; let m = ""; try { m = (await r.json()).error?.message || ""; } catch {} return { err: `gemini_${r.status} (${model}): ${m.slice(0, 160)}` }; }
-  const j = await r.json();
-  const t = (j.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || "").join("");
-  return t || { err: `gemini_empty (${model}): ${j.candidates?.[0]?.finishReason || j.promptFeedback?.blockReason || "no text"}` };
+  if (gThink === null && hasDB()) { try { const t = await redis("GET", "ma:ai:think:" + model); if (t !== null) gThink = Number(t); } catch {} }
+  for (let i = gThink ?? 0; i < THINK.length; i++) {
+    const gc = { temperature: 0.1, maxOutputTokens: 400, responseMimeType: "application/json" };
+    if (THINK[i]) gc.thinkingConfig = THINK[i];
+    const r = await fetch(`${G}/models/${encodeURIComponent(model)}:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": key, "content-type": "application/json" },
+      body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: gc }),
+    });
+    if (!r.ok) {
+      let m = ""; try { m = (await r.json()).error?.message || ""; } catch {}
+      if (r.status === 400 && /think/i.test(m) && i < THINK.length - 1) continue; // this model doesn't take that setting: try the next one
+      if (r.status === 404) { gModel = null; if (hasDB()) { try { await redis("DEL", "ma:ai:model"); } catch {} } }
+      return { err: `gemini_${r.status} (${model}): ${m.slice(0, 160)}` };
+    }
+    if (gThink !== i) { gThink = i; if (hasDB()) { try { await redis("SET", "ma:ai:think:" + model, String(i), "EX", 60 * 60 * 24 * 7); } catch {} } }
+    const j = await r.json();
+    const t = (j.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || "").join("");
+    return t || { err: `gemini_empty (${model}): ${j.candidates?.[0]?.finishReason || j.promptFeedback?.blockReason || "no text"}` };
+  }
+  return { err: "gemini_no_config" };
 }
 
 // GET /api/ai: a one-line self-test (shows which model is used and whether the key works; never shows the key)
@@ -78,7 +94,8 @@ async function diag(res) {
   if (!process.env.GEMINI_API_KEY) return send(res, 200, { ok: true, provider: "anthropic" });
   try {
     const model = await pickModel(process.env.GEMINI_API_KEY);
+    const t0 = Date.now();
     const t = await gemini('Reply JSON only: {"ok":true}');
-    return send(res, 200, { ok: typeof t === "string", provider: "gemini", model, reply: typeof t === "string" ? t.slice(0, 80) : t.err });
+    return send(res, 200, { ok: typeof t === "string", provider: "gemini", model, ms: Date.now() - t0, thinking: THINK[gThink ?? 0], reply: typeof t === "string" ? t.slice(0, 80) : t.err });
   } catch (e) { return send(res, 200, { ok: false, provider: "gemini", error: String(e && e.message || e).slice(0, 160) }); }
 }
