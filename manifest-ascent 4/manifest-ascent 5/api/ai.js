@@ -1,6 +1,7 @@
 // AI judge + "about your answer" explanations. Uses a free Google Gemini API key (GEMINI_API_KEY)
 // if one is set, otherwise an Anthropic key (ANTHROPIC_API_KEY).
-import { hasAI, limited, send } from "./_lib.js";
+import { createHash } from "node:crypto";
+import { hasAI, hasDB, redis, limited, send } from "./_lib.js";
 
 // Only the game's two prompt templates are accepted, so this can't be used as a general chatbot.
 const ALLOWED = [
@@ -15,13 +16,18 @@ export default async function handler(req, res) {
   const prompt = typeof req.body?.prompt === "string" ? req.body.prompt : "";
   if (!prompt || prompt.length > 9000 || !ALLOWED.some((p) => prompt.startsWith(p)))
     return send(res, 400, { ok: false, error: "bad_prompt" });
+  // shared cache: the same prompt (same question + same typed answer) is answered once for everyone, for 60 days
+  const ck = "ma:ai:" + createHash("sha1").update(prompt.toLowerCase().replace(/\s+/g, " ")).digest("hex");
+  if (hasDB()) { try { const hit = await redis("GET", ck); if (hit) return send(res, 200, { ok: true, result: JSON.parse(hit), cached: true }); } catch {} }
   if (await limited(req, "ai", 40)) return send(res, 429, { ok: false, error: "rate_limited" });
   try {
     const text = process.env.GEMINI_API_KEY ? await gemini(prompt) : await anthropic(prompt);
     if (text == null || typeof text === "object") return send(res, 502, { ok: false, error: "upstream", detail: text && text.err });
     const m = text.match(/\{[\s\S]*\}/);
     if (!m) return send(res, 502, { ok: false, error: "no_json" });
-    return send(res, 200, { ok: true, result: JSON.parse(m[0]) });
+    const result = JSON.parse(m[0]);
+    if (hasDB()) { try { await redis("SET", ck, JSON.stringify(result), "EX", 60 * 60 * 24 * 60); } catch {} }
+    return send(res, 200, { ok: true, result });
   } catch (e) {
     return send(res, 500, { ok: false, error: "failed" });
   }
