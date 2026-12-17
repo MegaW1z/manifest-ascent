@@ -14,6 +14,7 @@ export default async function handler(req, res) {
       climbs: await n("ma:count:total"),
       players: Number(await redis("PFCOUNT", "ma:players")),
       byMode: { daily: await n("ma:count:daily"), classic: await n("ma:count:classic"), endless: await n("ma:count:endless") },
+      byUnit: Object.fromEntries(await Promise.all([1,2,3,4,5,6,7,8,9].map(async (u) => [u, await n(`ma:count:unit:${u}`)]))),
       days,
     });
   } catch (e) { return send(res, 500, { ok: false, error: "failed" }); }
