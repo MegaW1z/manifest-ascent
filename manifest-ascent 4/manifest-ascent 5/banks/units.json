@@ -4,28 +4,28 @@
   "years": "1491–1607",
   "period": "Period 1",
   "name": "Contact & Exchange",
-  "ready": false
+  "ready": true
  },
  {
   "n": 2,
   "years": "1607–1754",
   "period": "Period 2",
   "name": "Colonial America",
-  "ready": false
+  "ready": true
  },
  {
   "n": 3,
   "years": "1754–1800",
   "period": "Period 3",
   "name": "Revolution & Republic",
-  "ready": false
+  "ready": true
  },
  {
   "n": 4,
   "years": "1800–1848",
   "period": "Period 4",
   "name": "Democracy & Reform",
-  "ready": false
+  "ready": true
  },
  {
   "n": 5,
@@ -39,14 +39,14 @@
   "years": "1865–1898",
   "period": "Period 6",
   "name": "Gilded Age",
-  "ready": false
+  "ready": true
  },
  {
   "n": 7,
   "years": "1890–1945",
   "period": "Period 7",
   "name": "Progressives to World War II",
-  "ready": false
+  "ready": true
  },
  {
   "n": 8,
